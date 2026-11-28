@@ -24,9 +24,12 @@ env/
 .env
 .env.local
 
-# Data (large files)
-/data/
+# Data (large files) & local runtime DBs
+data/
 /models/
+*.db
+*.db-wal
+*.db-shm
 *.mp4
 *.avi
 *.mov
