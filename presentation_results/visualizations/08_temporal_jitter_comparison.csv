@@ -1,0 +1,10 @@
+method,label,controlled_jitter,controlled_jitter_std,real_video_img_jitter
+raw,Raw,0.000089,0.000046,0.000342
+moving_average,Moving Avg,0.000096,0.000051,0.000424
+fixed_ema,Fixed EMA,0.000129,0.000032,0.000000
+median,Median*,0.000054,0.000014,0.000207
+savitzky_golay,Savitzky-Golay,0.000108,0.000061,0.000200
+one_euro,One Euro,0.000112,0.000024,0.000470
+kalman,Kalman,0.000014,0.000037,0.000439
+linear_interpolation,Linear Interp,0.000091,0.000043,0.000342
+alrr,LandmarkFlow ALRR,0.000090,0.000047,0.000299

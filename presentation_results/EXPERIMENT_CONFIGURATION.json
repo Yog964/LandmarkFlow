@@ -1,0 +1,414 @@
+{
+  "pipeline_config": {
+    "schema_version": "1.0.0",
+    "description": "LandmarkFlow default ALRR processing configuration",
+    "quality": {
+      "weights": {
+        "confidence": 0.25,
+        "temporal": 0.25,
+        "geometry": 0.25,
+        "motion_prediction": 0.25
+      },
+      "scale_estimator": "mad",
+      "scale_floor": 1e-06,
+      "unavailable_signal_policy": "renormalize"
+    },
+    "thresholds": {
+      "reliability_high": 0.8,
+      "reliability_low": 0.4,
+      "max_interpolation_gap_s": 0.2,
+      "min_reliable_geometry_samples": 10,
+      "spike_z_score": 4.0,
+      "min_valid_neighbors_for_prediction": 2
+    },
+    "reconstruction": {
+      "lambda_temporal": 1.0,
+      "lambda_geometry": 1.0,
+      "lambda_observation": 1.0,
+      "max_iterations": 100,
+      "loss_function": "soft_l1",
+      "max_candidate_disagreement": 0.1,
+      "max_residual_ratio": 3.0,
+      "abstain_on_underconstrained": true
+    },
+    "filtering": {
+      "method": "adaptive_ema",
+      "alpha_min": 0.2,
+      "alpha_max": 0.9,
+      "motion_normalization": "robust_velocity",
+      "reset_after_gap_s": 0.5
+    },
+    "extraction": {
+      "detector": "mediapipe_pose",
+      "model_complexity": 2,
+      "min_detection_confidence": 0.5,
+      "min_tracking_confidence": 0.5,
+      "coordinate_spaces": [
+        "image_normalized",
+        "world"
+      ],
+      "fps_source": "video_metadata",
+      "output_format": "long_csv"
+    },
+    "features": {
+      "angles": [
+        {
+          "name": "left_elbow",
+          "points": [
+            11,
+            13,
+            15
+          ]
+        },
+        {
+          "name": "right_elbow",
+          "points": [
+            12,
+            14,
+            16
+          ]
+        },
+        {
+          "name": "left_knee",
+          "points": [
+            23,
+            25,
+            27
+          ]
+        },
+        {
+          "name": "right_knee",
+          "points": [
+            24,
+            26,
+            28
+          ]
+        },
+        {
+          "name": "left_shoulder",
+          "points": [
+            13,
+            11,
+            23
+          ]
+        },
+        {
+          "name": "right_shoulder",
+          "points": [
+            14,
+            12,
+            24
+          ]
+        },
+        {
+          "name": "left_hip",
+          "points": [
+            11,
+            23,
+            25
+          ]
+        },
+        {
+          "name": "right_hip",
+          "points": [
+            12,
+            24,
+            26
+          ]
+        }
+      ],
+      "distances": [
+        {
+          "name": "left_upper_arm",
+          "points": [
+            11,
+            13
+          ]
+        },
+        {
+          "name": "right_upper_arm",
+          "points": [
+            12,
+            14
+          ]
+        },
+        {
+          "name": "left_forearm",
+          "points": [
+            13,
+            15
+          ]
+        },
+        {
+          "name": "right_forearm",
+          "points": [
+            14,
+            16
+          ]
+        },
+        {
+          "name": "left_thigh",
+          "points": [
+            23,
+            25
+          ]
+        },
+        {
+          "name": "right_thigh",
+          "points": [
+            24,
+            26
+          ]
+        },
+        {
+          "name": "left_shin",
+          "points": [
+            25,
+            27
+          ]
+        },
+        {
+          "name": "right_shin",
+          "points": [
+            26,
+            28
+          ]
+        },
+        {
+          "name": "torso_left",
+          "points": [
+            11,
+            23
+          ]
+        },
+        {
+          "name": "torso_right",
+          "points": [
+            12,
+            24
+          ]
+        },
+        {
+          "name": "shoulder_width",
+          "points": [
+            11,
+            12
+          ]
+        },
+        {
+          "name": "hip_width",
+          "points": [
+            23,
+            24
+          ]
+        }
+      ],
+      "derivatives": [
+        "velocity",
+        "acceleration",
+        "jerk"
+      ],
+      "derivative_min_reliable_frames": 2,
+      "symmetry_pairs": [
+        [
+          11,
+          12
+        ],
+        [
+          13,
+          14
+        ],
+        [
+          15,
+          16
+        ],
+        [
+          23,
+          24
+        ],
+        [
+          25,
+          26
+        ],
+        [
+          27,
+          28
+        ]
+      ],
+      "movement_intensity_window_frames": 5,
+      "stationary_speed_threshold": 0.005,
+      "motion_segment_min_duration_s": 0.2,
+      "coordinate_space": "image_normalized",
+      "reliability_propagation": "min_dependency"
+    },
+    "export": {
+      "formats": [
+        "csv",
+        "lfd"
+      ],
+      "lfd_version": "1.0",
+      "include_raw": true,
+      "include_features": true,
+      "include_repair_history": true,
+      "include_report": true,
+      "csv_float_precision": 8,
+      "compression": "deflate"
+    },
+    "benchmark": {
+      "seeds": [
+        11,
+        22,
+        33
+      ],
+      "corruption_types": {
+        "gaussian_noise": {
+          "levels": [
+            0.01,
+            0.03,
+            0.05
+          ],
+          "unit": "torso_length"
+        },
+        "random_masking": {
+          "levels": [
+            0.05,
+            0.15,
+            0.3
+          ],
+          "unit": "fraction"
+        },
+        "contiguous_gaps": {
+          "levels": [
+            0.1,
+            0.3,
+            0.5
+          ],
+          "unit": "seconds"
+        },
+        "spikes": {
+          "magnitude": [
+            0.1,
+            0.3,
+            0.5
+          ],
+          "magnitude_unit": "torso_length",
+          "fraction": [
+            0.01,
+            0.03,
+            0.05
+          ]
+        },
+        "full_frame_loss": {
+          "levels": [
+            0.01,
+            0.05,
+            0.1
+          ],
+          "unit": "fraction"
+        }
+      },
+      "baselines": [
+        "raw",
+        "moving_average",
+        "fixed_ema",
+        "median",
+        "savitzky_golay",
+        "one_euro",
+        "kalman",
+        "linear_interpolation"
+      ],
+      "ablations": [
+        "no_geometry",
+        "no_adaptive_filtering",
+        "no_temporal_prediction",
+        "no_reliability_gating",
+        "no_feature_quality_propagation"
+      ],
+      "metrics": [
+        "mae_per_axis",
+        "rmse_per_axis",
+        "mean_euclidean_error",
+        "reconstruction_error",
+        "recovery_coverage",
+        "unresolved_rate",
+        "stationary_jitter",
+        "velocity_rmse",
+        "peak_speed_attenuation",
+        "angle_error",
+        "limb_length_deviation",
+        "latency_ms",
+        "fps"
+      ],
+      "bootstrap_confidence_intervals": true,
+      "bootstrap_n_resamples": 1000,
+      "confidence_level": 0.95
+    }
+  },
+  "controlled_experiments": {
+    "reference_sequences": [
+      {
+        "name": "fixtures/benchmark_reference.csv",
+        "frames": 60,
+        "fps": 30.0,
+        "landmarks": 33,
+        "space": "image_normalized"
+      },
+      {
+        "name": "rapid_motion_reference.csv",
+        "frames": 60,
+        "fps": 30.0,
+        "landmarks": 33,
+        "space": "image_normalized"
+      }
+    ],
+    "seeds": [
+      11,
+      22,
+      33
+    ],
+    "total_controlled_runs": 61,
+    "scenarios": [
+      "combined_true",
+      "contiguous_gaps",
+      "full_frame_loss",
+      "gaussian_noise",
+      "mixed",
+      "random_masking",
+      "rapid_movement_control",
+      "rapid_movement_corrupted",
+      "spikes"
+    ],
+    "methods_compared": [
+      "raw",
+      "moving_average",
+      "fixed_ema",
+      "median",
+      "savitzky_golay",
+      "one_euro",
+      "kalman",
+      "linear_interpolation",
+      "alrr"
+    ],
+    "ablation_variants": [
+      "alrr",
+      "alrr_no_geometry",
+      "alrr_no_adaptive_filter",
+      "alrr_no_prediction",
+      "alrr_no_reliability_gating"
+    ],
+    "shared_imputation_policy": "Non-imputing filters (moving_average, fixed_ema, median, savitzky_golay, one_euro) paired with linear_interpolation per PRD \u00a714."
+  },
+  "real_world_video": {
+    "source_path": "d:\\VIT\\Project\\LandmarkFlow\\outputs\\runs\\acc71a49\\recorded_video.mp4",
+    "frames": 140,
+    "fps": 10.0,
+    "resolution": "640x480",
+    "duration_s": 14.0,
+    "detector_model": "pose_landmarker_full.task (MediaPipe Tasks PoseLandmarker)",
+    "streams_evaluated": [
+      "image_normalized",
+      "world"
+    ],
+    "ground_truth_available": false
+  }
+}

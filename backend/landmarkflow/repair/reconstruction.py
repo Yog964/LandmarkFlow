@@ -258,6 +258,51 @@ def generate_geometry_candidate(
         return CandidateResult(None, "geometry_assisted", float("inf"), False, f"optimization failed: {e}")
 
 
+def _score_candidate(
+    position: NDArray[np.floating[Any]],
+    t: int,
+    lm: int,
+    coords: NDArray[np.floating[Any]],
+    validity: NDArray[np.bool_],
+    ref_lengths: NDArray[np.floating[Any]],
+    ref_scales: NDArray[np.floating[Any]],
+    connections: list[tuple[int, int]],
+    temporal_pred: NDArray[np.floating[Any]] | None,
+    lambda_temporal: float,
+    lambda_geometry: float,
+    limb_tolerance_mad: float = 3.0,
+) -> tuple[bool, float]:
+    """Score a reconstruction candidate on a shared geometry + temporal scale.
+
+    Returns (passes_geometry, unified_score) so candidates that satisfy limb
+    constraints are preferred over candidates that post-validation would revert.
+    """
+    mad_devs: list[float] = []
+    if lambda_geometry > 0:
+        for idx, (a, b) in enumerate(connections):
+            if a != lm and b != lm:
+                continue
+            if np.isnan(ref_lengths[idx]):
+                continue
+            nbr = b if a == lm else a
+            if not validity[t, nbr] or not np.all(np.isfinite(coords[t, nbr])):
+                continue
+            dist = float(np.linalg.norm(position - coords[t, nbr]))
+            scale = max(float(ref_scales[idx]), 1e-6)
+            mad_devs.append(abs(dist - float(ref_lengths[idx])) / scale)
+
+    max_mad = max(mad_devs) if mad_devs else 0.0
+    passes_geom = (lambda_geometry <= 0) or (not mad_devs) or (max_mad <= limb_tolerance_mad)
+    geom_err = float(np.mean([d * d for d in mad_devs])) if mad_devs else 0.0
+
+    temp_err = 0.0
+    if temporal_pred is not None and np.all(np.isfinite(temporal_pred)):
+        temp_err = float(np.linalg.norm(position - temporal_pred) / 0.01) ** 2
+
+    score = float(lambda_geometry) * geom_err + float(lambda_temporal) * temp_err
+    return passes_geom, score
+
+
 def reconstruct(
     coords: NDArray[np.floating[Any]],
     timestamps: NDArray[np.floating[Any]],
@@ -352,7 +397,20 @@ def reconstruct(
                 repair_history.append(record)
                 continue
 
-            # Check candidate agreement
+            # Check candidate agreement and score on unified objective
+            lambda_t = float(kwargs.get("lambda_temporal", DEFAULT_LAMBDA_TEMPORAL))
+            lambda_g = float(kwargs.get("lambda_geometry", DEFAULT_LAMBDA_GEOMETRY))
+            method_rank = {"temporal_interp": 0, "const_velocity": 1, "geometry_assisted": 2}
+
+            def _cand_key(c: CandidateResult) -> tuple[int, float, int]:
+                assert c.position is not None
+                passes_geom, score = _score_candidate(
+                    c.position, t, lm, coords, validity,
+                    ref_lengths, ref_scales, connections,
+                    temporal_pred, lambda_t, lambda_g,
+                )
+                return (0 if passes_geom else 1, round(score, 6), method_rank.get(c.method, 3))
+
             if len(candidates) >= 2:
                 positions = np.array([c.position for c in candidates])
                 pairwise_dists = []
@@ -363,17 +421,21 @@ def reconstruct(
                 max_disagreement = max(pairwise_dists) if pairwise_dists else 0.0
 
                 if max_disagreement > max_candidate_disagreement:
-                    # Large disagreement — flag as ambiguous, use simplest (temporal)
-                    # but record uncertainty
+                    # Large disagreement — prefer temporal if it satisfies geometry, else best valid candidate
                     if cand_a.supported and cand_a.position is not None:
-                        selected = cand_a
+                        cand_a_passes, _ = _score_candidate(
+                            cand_a.position, t, lm, coords, validity,
+                            ref_lengths, ref_scales, connections,
+                            temporal_pred, lambda_t, lambda_g,
+                        )
+                        selected = cand_a if cand_a_passes else min(candidates, key=_cand_key)
                     else:
-                        selected = candidates[0]  # simplest available
+                        selected = min(candidates, key=_cand_key)
 
                     uncertainty_val = max_disagreement
                 else:
-                    # Candidates agree — select best by residual (tie-break to simpler)
-                    selected = min(candidates, key=lambda c: (c.residual, 0 if c.method == "temporal_interp" else 1))
+                    # Candidates agree — select best on unified geometry + temporal objective
+                    selected = min(candidates, key=_cand_key)
                     uncertainty_val = max_disagreement
             else:
                 selected = candidates[0]

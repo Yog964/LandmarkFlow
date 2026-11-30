@@ -1,0 +1,13 @@
+scenario,missing_before_count,missing_after_count,missing_before_pct,missing_after_pct
+Synthetic Landmarks,19,0,1.919192,0.000000
+Recorded Video Image Normalized,33,33,0.714286,0.714286
+Recorded Video World,33,33,0.714286,0.714286
+Random Mask (5%),99,3,5.000000,0.134680
+Random Mask (15%),297,8,15.000000,0.404040
+Random Mask (30%),594,31,30.000000,1.582492
+Contig Gap (0.1s),28,1,1.430976,0.050505
+Contig Gap (0.3s)*,80,80,4.057239,4.057239
+Contig Gap (0.5s)*,124,124,6.245791,6.245791
+Full Frame Loss (5%),99,0,5.000000,0.000000
+Full Frame Loss (10%),198,0,10.000000,0.000000
+Combined (Med),330,30,16.666667,1.531987

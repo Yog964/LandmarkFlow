@@ -279,6 +279,50 @@ class TestReconstruction:
         # Repair history should have records
         assert len(result.repair_history) > 0
 
+    def test_geometry_candidate_preferred_when_temporal_violates_limb(self):
+        """When temporal interpolation violates limb geometry, geometry_assisted should win."""
+        T = 10
+        coords = np.zeros((T, 33, 3), dtype=np.float64)
+        validity = np.ones((T, 33), dtype=bool)
+        timestamps = np.arange(T, dtype=np.float64) * 33.333
+        # Construct stable left arm: 11->13 = 0.14, 13->15 = 0.14 across majority of frames
+        coords[:, 11] = [0.5, 0.20, 0.0]
+        coords[:, 13] = [0.5, 0.34, 0.0]
+        coords[:, 15] = [0.5, 0.48, 0.0]
+        # Add tiny realistic jitter on reference frames so MAD scale is small (~0.002)
+        rng = np.random.RandomState(7)
+        coords[:, 13, 1] += rng.normal(0, 0.001, size=T)
+        # Contract lm 13 on frames 3, 4, 5 so temporal_interp across 3..5 stays violated at t=4
+        coords[3, 13] = [0.5, 0.24, 0.0]
+        coords[4, 13] = [0.5, 0.24, 0.0]
+        coords[5, 13] = [0.5, 0.24, 0.0]
+
+        from landmarkflow.geometry.skeleton import compute_limb_lengths, compute_robust_reference_lengths
+        lengths = compute_limb_lengths(coords, STABLE_LIMB_PAIRS)
+        ref_lengths, ref_scales = compute_robust_reference_lengths(lengths)
+
+        decisions = np.full((T, 33), Action.RETAIN, dtype=object)
+        decisions[4, 13] = Action.REPAIR
+
+        result = reconstruct(
+            coords, timestamps, validity, decisions,
+            ref_lengths, ref_scales, STABLE_LIMB_PAIRS,
+        )
+        assert result.methods[4, 13] == "geometry_assisted"
+        # Repaired limb 11-13 length should match reference (~0.14) rather than temporal/raw (~0.04)
+        repaired_len = float(np.linalg.norm(result.repaired_coords[4, 13] - coords[4, 11]))
+        assert abs(repaired_len - 0.14) < 0.03
+
+    def test_effective_is_imputed_excludes_reverted_repairs(self, fixture_data):
+        """effective_is_imputed must keep valid repairs and exclude points flagged by post_validate."""
+        res = run_pipeline(fixture_data)
+        assert res.effective_is_imputed.sum() > 0
+        flagged_mask = np.array(
+            [a == Action.FLAG for a in res.post_validation.validated_actions.ravel()],
+            dtype=bool,
+        ).reshape(res.effective_is_imputed.shape)
+        assert not np.any(res.effective_is_imputed & flagged_mask)
+
 
 # ============================================================
 # Feature Tests

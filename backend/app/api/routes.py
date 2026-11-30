@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -25,6 +25,9 @@ from app.schemas.api_schemas import (
     BenchmarkCreate,
     BenchmarkListResponse,
     BenchmarkResponse,
+    CompareFrameData,
+    CompareFrameListResponse,
+    CompareLandmark,
     DatasetListResponse,
     DatasetResponse,
     ExportCreate,
@@ -36,6 +39,7 @@ from app.schemas.api_schemas import (
     FrameListResponse,
     HealthResponse,
     JobResponse,
+    ProcessingReport,
     ProjectCreate,
     ProjectListResponse,
     ProjectResponse,
@@ -49,6 +53,8 @@ from app.schemas.api_schemas import (
 )
 from app.services.database import get_data_dir, get_db
 from app.services.processing_service import (
+    build_report_from_run_dir,
+    ensure_post_reliability,
     execute_benchmark,
     execute_processing,
     load_dataset_arrays,
@@ -73,6 +79,26 @@ def _safe_float(val: Any) -> float | None:
         return None
     f = float(val)
     return f if np.isfinite(f) else None
+
+
+def _dataset_to_response(d: Dataset, db: Session) -> DatasetResponse:
+    runs = db.query(Run).filter(Run.dataset_id == d.id).order_by(Run.created_at.desc()).all()
+    latest = runs[0] if runs else None
+    return DatasetResponse(
+        id=d.id,
+        project_id=d.project_id,
+        name=d.name,
+        source_type=d.source_type,
+        source_hash=d.source_hash,
+        coordinate_space=d.coordinate_space,
+        num_frames=d.num_frames,
+        num_landmarks=d.num_landmarks,
+        fps=d.fps,
+        created_at=d.created_at,
+        latest_run_id=latest.id if latest else None,
+        latest_run_status=latest.status if latest else None,
+        runs_count=len(runs),
+    )
 
 
 def _run_to_response(run: Run, db: Session) -> RunResponse:
@@ -189,6 +215,8 @@ def api_delete_project(project_id: str, db: Session = Depends(get_db)):
 async def api_upload_dataset(
     project_id: str,
     file: UploadFile = File(...),
+    auto_process: bool = Form(True),
+    config_json: str = Form("{}"),
     db: Session = Depends(get_db),
 ):
     project = get_project(db, project_id)
@@ -226,12 +254,14 @@ async def api_upload_dataset(
     coord_space = "image_normalized"
     image_width = None
     image_height = None
-    canonical_csv_path = uploaded_path
+    canonical_csv_path = ds_dir / "raw_landmarks.csv"
 
     try:
         if source_type == "csv":
-            from landmarkflow.adapters.csv_adapter import read_long_csv
+            from landmarkflow.adapters.csv_adapter import read_long_csv, write_long_csv
             parsed = read_long_csv(uploaded_path)
+            if uploaded_path.resolve() != canonical_csv_path.resolve():
+                write_long_csv(canonical_csv_path, parsed)
             num_frames = int(parsed["coordinates"].shape[0])
             coord_space = parsed.get("coordinate_space", "image_normalized")
             ts = parsed["timestamps"]
@@ -241,11 +271,10 @@ async def api_upload_dataset(
                     fps = 1000.0 / float(np.median(diffs))
 
         elif source_type == "lfd":
-            from landmarkflow.adapters.csv_adapter import write_long_csv, read_long_csv
+            from landmarkflow.adapters.csv_adapter import read_long_csv
             from landmarkflow.formats.lfd_reader import read_lfd
 
             pkg = read_lfd(uploaded_path)
-            canonical_csv_path = ds_dir / "extracted_raw.csv"
             pkg.raw_landmarks.to_csv(canonical_csv_path, index=False)
             parsed = read_long_csv(canonical_csv_path)
             num_frames = int(parsed["coordinates"].shape[0])
@@ -262,7 +291,6 @@ async def api_upload_dataset(
 
             streams = extract_video_landmarks(uploaded_path, sequence_id=ds_id)
             img_stream = streams["image_normalized"]
-            canonical_csv_path = ds_dir / "extracted_landmarks.csv"
             write_long_csv(canonical_csv_path, img_stream)
             # Also store world stream if any detections exist
             if np.any(streams["world"]["validity"]):
@@ -294,39 +322,26 @@ async def api_upload_dataset(
     db.commit()
     db.refresh(dataset)
 
-    return DatasetResponse(
-        id=dataset.id,
-        project_id=dataset.project_id,
-        name=dataset.name,
-        source_type=dataset.source_type,
-        source_hash=dataset.source_hash,
-        coordinate_space=dataset.coordinate_space,
-        num_frames=dataset.num_frames,
-        num_landmarks=dataset.num_landmarks,
-        fps=dataset.fps,
-        created_at=dataset.created_at,
-    )
+    if auto_process:
+        try:
+            cfg = json.loads(config_json) if config_json else {}
+            if not isinstance(cfg, dict):
+                cfg = {}
+            run, _ = start_processing(db, dataset.id, cfg)
+            if not job_manager._running:
+                execute_processing(db, run.id)
+        except Exception:
+            # Preserve raw dataset even if automatic processing fails to start
+            pass
+
+    return _dataset_to_response(dataset, db)
 
 
 @router.get("/projects/{project_id}/datasets", response_model=DatasetListResponse)
 def api_list_datasets(project_id: str, db: Session = Depends(get_db)):
     datasets = db.query(Dataset).filter(Dataset.project_id == project_id).order_by(Dataset.created_at.desc()).all()
     return DatasetListResponse(
-        datasets=[
-            DatasetResponse(
-                id=d.id,
-                project_id=d.project_id,
-                name=d.name,
-                source_type=d.source_type,
-                source_hash=d.source_hash,
-                coordinate_space=d.coordinate_space,
-                num_frames=d.num_frames,
-                num_landmarks=d.num_landmarks,
-                fps=d.fps,
-                created_at=d.created_at,
-            )
-            for d in datasets
-        ],
+        datasets=[_dataset_to_response(d, db) for d in datasets],
         total=len(datasets),
     )
 
@@ -336,25 +351,14 @@ def api_get_dataset(dataset_id: str, db: Session = Depends(get_db)):
     d = db.query(Dataset).filter(Dataset.id == dataset_id).first()
     if d is None:
         raise HTTPException(404, detail="Dataset not found")
-    return DatasetResponse(
-        id=d.id,
-        project_id=d.project_id,
-        name=d.name,
-        source_type=d.source_type,
-        source_hash=d.source_hash,
-        coordinate_space=d.coordinate_space,
-        num_frames=d.num_frames,
-        num_landmarks=d.num_landmarks,
-        fps=d.fps,
-        created_at=d.created_at,
-    )
+    return _dataset_to_response(d, db)
 
 
 @router.get("/datasets/{dataset_id}/frames", response_model=FrameListResponse)
 def api_get_frames(
     dataset_id: str,
     start: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=1000),
+    limit: int = Query(100, ge=1, le=10000),
     space: str = Query("image_normalized"),
     db: Session = Depends(get_db),
 ):
@@ -407,6 +411,238 @@ def api_get_frames(
     return FrameListResponse(frames=frames, total_frames=T, start=start, limit=limit)
 
 
+@router.get("/datasets/{dataset_id}/raw-csv")
+def api_download_raw_csv(dataset_id: str, db: Session = Depends(get_db)):
+    d = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if d is None:
+        raise HTTPException(404, detail="Dataset not found")
+    data_dir = get_data_dir()
+    raw_path = data_dir / d.file_path
+    if not raw_path.exists():
+        raise HTTPException(404, detail="Raw CSV file not found")
+    safe_stem = Path(d.name).stem
+    return FileResponse(
+        path=str(raw_path),
+        media_type="text/csv",
+        filename=f"{safe_stem}_raw_landmarks.csv",
+    )
+
+
+@router.get("/runs/{run_id}/processed-csv")
+def api_download_processed_csv(run_id: str, db: Session = Depends(get_db)):
+    run = db.query(Run).filter(Run.id == run_id).first()
+    if run is None or not run.output_dir:
+        raise HTTPException(404, detail="Run not found")
+    output_dir = get_data_dir() / run.output_dir
+    processed_path = output_dir / "processed_landmarks.csv"
+    if not processed_path.exists():
+        processed_path = output_dir / "enhanced_landmarks.csv"
+    if not processed_path.exists():
+        raise HTTPException(404, detail="Processed CSV file not found")
+    return FileResponse(
+        path=str(processed_path),
+        media_type="text/csv",
+        filename=f"processed_landmarks_{run_id[:8]}.csv",
+    )
+
+
+@router.get("/runs/{run_id}/features-csv")
+def api_download_features_csv(run_id: str, db: Session = Depends(get_db)):
+    run = db.query(Run).filter(Run.id == run_id).first()
+    if run is None or not run.output_dir:
+        raise HTTPException(404, detail="Run not found")
+    output_dir = get_data_dir() / run.output_dir
+    features_path = output_dir / "derived_features.csv"
+    if not features_path.exists():
+        features_path = output_dir / "features.csv"
+    if not features_path.exists():
+        raise HTTPException(404, detail="Derived features CSV not found")
+    return FileResponse(
+        path=str(features_path),
+        media_type="text/csv",
+        filename=f"derived_features_{run_id[:8]}.csv",
+    )
+
+
+@router.get("/runs/{run_id}/report", response_model=ProcessingReport)
+def api_get_run_report(run_id: str, db: Session = Depends(get_db)):
+    run = db.query(Run).filter(Run.id == run_id).first()
+    if run is None:
+        raise HTTPException(404, detail="Run not found")
+    if run.status != "succeeded" or not run.output_dir:
+        raise HTTPException(400, detail="Run report not ready")
+
+    dataset = db.query(Dataset).filter(Dataset.id == run.dataset_id).first()
+    if dataset is None:
+        raise HTTPException(404, detail="Dataset not found")
+
+    output_dir = get_data_dir() / run.output_dir
+    try:
+        report = build_report_from_run_dir(run, dataset, output_dir)
+        return ProcessingReport(**report)
+    except FileNotFoundError:
+        raise HTTPException(404, detail="Report data not available")
+
+
+@router.get("/runs/{run_id}/compare-frames", response_model=CompareFrameListResponse)
+def api_get_compare_frames(
+    run_id: str,
+    start: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=10000),
+    db: Session = Depends(get_db),
+):
+    from landmarkflow.constants import LANDMARK_NAMES
+
+    run = db.query(Run).filter(Run.id == run_id).first()
+    if run is None:
+        raise HTTPException(404, detail="Run not found")
+    if run.status != "succeeded" or not run.output_dir:
+        raise HTTPException(400, detail="Run results not ready")
+
+    dataset = db.query(Dataset).filter(Dataset.id == run.dataset_id).first()
+    if dataset is None:
+        raise HTTPException(404, detail="Dataset not found")
+
+    output_dir = get_data_dir() / run.output_dir
+    raw_data = load_dataset_arrays(dataset)
+
+    coords_path = output_dir / "enhanced_coords.npy"
+    if not coords_path.exists():
+        raise HTTPException(404, detail="Enhanced coordinates not found")
+    enhanced_coords = np.load(coords_path)
+
+    rel_before = np.load(output_dir / "reliability.npy") if (output_dir / "reliability.npy").exists() else None
+    rel_after = ensure_post_reliability(output_dir, raw_data, enhanced_coords, run.config_json)
+    is_imputed = np.load(output_dir / "is_imputed.npy") if (output_dir / "is_imputed.npy").exists() else None
+    actions = np.load(output_dir / "actions.npy", allow_pickle=True) if (output_dir / "actions.npy").exists() else None
+    methods = np.load(output_dir / "methods.npy", allow_pickle=True) if (output_dir / "methods.npy").exists() else None
+
+    anomaly_map = None
+    anom_path = output_dir / "anomaly_map.json"
+    if anom_path.exists():
+        with open(anom_path, encoding="utf-8") as f:
+            anomaly_map = json.load(f)
+
+    repair_lookup: dict[tuple[int, int], dict[str, Any]] = {}
+    repair_path = output_dir / "repair_history.json"
+    if repair_path.exists():
+        with open(repair_path, encoding="utf-8") as f:
+            for item in json.load(f):
+                repair_lookup[(int(item.get("frame_id", -1)), int(item.get("landmark_id", -1)))] = item
+
+    raw_coords = raw_data["coordinates"]
+    raw_valid_arr = raw_data["validity"]
+    vis_arr = raw_data.get("visibility")
+
+    T = enhanced_coords.shape[0]
+    end = min(start + limit, T)
+
+    frames: list[CompareFrameData] = []
+    for t in range(start, end):
+        fid = int(raw_data["frame_ids"][t])
+        landmarks: list[CompareLandmark] = []
+        for lm in range(33):
+            xr, yr, zr = raw_coords[t, lm, 0], raw_coords[t, lm, 1], raw_coords[t, lm, 2]
+            v_raw = bool(raw_valid_arr[t, lm] and np.isfinite(xr) and np.isfinite(yr) and np.isfinite(zr))
+            xc, yc, zc = enhanced_coords[t, lm, 0], enhanced_coords[t, lm, 1], enhanced_coords[t, lm, 2]
+            v_clean = bool(np.isfinite(xc) and np.isfinite(yc) and np.isfinite(zc))
+
+            dx = float(xc - xr) if (v_raw and v_clean) else None
+            dy = float(yc - yr) if (v_raw and v_clean) else None
+            dz = float(zc - zr) if (v_raw and v_clean) else None
+            delta_mag = float(np.sqrt(dx * dx + dy * dy + dz * dz)) if (dx is not None and dy is not None and dz is not None) else None
+
+            imputed = bool(is_imputed[t, lm]) if is_imputed is not None else False
+            act_raw = str(actions[t, lm]) if actions is not None else "RETAIN"
+            act = act_raw.split(".")[-1].lower()
+
+            actually_changed = bool(
+                (not v_raw and v_clean)
+                or (delta_mag is not None and delta_mag > 1e-6)
+            )
+            effective_imputed = bool(imputed and actually_changed)
+            is_modified = actually_changed
+
+            rep = repair_lookup.get((fid, lm))
+            raw_meth = str(methods[t, lm]) if methods is not None else ""
+            if imputed and not actually_changed:
+                meth = "abstain"
+            elif rep and rep.get("selected"):
+                meth = str(rep["selected"])
+            elif raw_meth and not raw_meth.startswith("Action.") and raw_meth not in ("", "none"):
+                meth = raw_meth
+            elif rep and rep.get("rejection_reason"):
+                meth = "abstain"
+            elif act == "filter":
+                meth = "adaptive_ema"
+            else:
+                meth = "none"
+
+            rb = _safe_float(rel_before[t, lm]) if rel_before is not None else None
+            ra = _safe_float(rel_after[t, lm]) if rel_after is not None else None
+
+            reasons: list[str] = []
+            if anomaly_map is not None and t < len(anomaly_map) and lm < len(anomaly_map[t]):
+                reasons = list(anomaly_map[t][lm])
+            if rep and not reasons:
+                reasons = list(rep.get("reason_codes", []))
+            if not v_raw and "MISSING" not in reasons and "NONFINITE" not in reasons:
+                reasons.append("MISSING")
+
+            residual = _safe_float(rep.get("residual")) if rep else None
+            uncertainty = _safe_float(rep.get("uncertainty")) if rep else None
+
+            if not v_clean:
+                status_cat = "unresolved" if not v_raw or act in ("repair", "flag") else "missing"
+            elif effective_imputed:
+                status_cat = "reconstructed"
+            elif is_modified:
+                status_cat = "filtered"
+            elif act == "flag" or (imputed and not actually_changed) or (rb is not None and rb < 0.4):
+                status_cat = "unreliable"
+            else:
+                status_cat = "retained"
+
+            landmarks.append(
+                CompareLandmark(
+                    landmark_id=lm,
+                    name=LANDMARK_NAMES.get(lm, f"landmark_{lm}"),
+                    x_raw=_safe_float(xr),
+                    y_raw=_safe_float(yr),
+                    z_raw=_safe_float(zr),
+                    valid_raw=v_raw,
+                    visibility=_safe_float(vis_arr[t, lm]) if vis_arr is not None else None,
+                    x_clean=_safe_float(xc),
+                    y_clean=_safe_float(yc),
+                    z_clean=_safe_float(zc),
+                    valid_clean=v_clean,
+                    dx=_safe_float(dx),
+                    dy=_safe_float(dy),
+                    dz=_safe_float(dz),
+                    delta_magnitude=_safe_float(delta_mag),
+                    reliability_before=rb,
+                    reliability_after=ra,
+                    action="flag" if (imputed and not actually_changed) else act,
+                    method=meth,
+                    is_imputed=effective_imputed,
+                    is_modified=is_modified,
+                    status_category=status_cat,
+                    reason_codes=reasons,
+                    residual=residual,
+                    uncertainty=uncertainty,
+                )
+            )
+        frames.append(
+            CompareFrameData(
+                frame_id=fid,
+                timestamp_ms=float(raw_data["timestamps"][t]),
+                landmarks=landmarks,
+            )
+        )
+
+    return CompareFrameListResponse(frames=frames, total_frames=T, start=start, limit=limit)
+
+
 # ---- Runs ----
 
 @router.get("/runs", response_model=RunListResponse)
@@ -454,7 +690,7 @@ def api_get_run(run_id: str, db: Session = Depends(get_db)):
 def api_get_run_frames(
     run_id: str,
     start: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=1000),
+    limit: int = Query(100, ge=1, le=10000),
     db: Session = Depends(get_db),
 ):
     run = db.query(Run).filter(Run.id == run_id).first()
@@ -537,6 +773,7 @@ def api_get_quality(
         summary = json.load(f)
 
     rel_matrix: list[list[float | None]] = []
+    rel_after_matrix: list[list[float | None]] = []
     frame_ids: list[int] = []
     rel_path = output_dir / "reliability.npy"
     if rel_path.exists():
@@ -547,14 +784,38 @@ def api_get_quality(
         for t in range(start, end):
             rel_matrix.append([_safe_float(rel[t, lm]) for lm in range(rel.shape[1])])
 
+    dataset = db.query(Dataset).filter(Dataset.id == run.dataset_id).first()
+    report_data: dict[str, Any] = {}
+    if dataset is not None:
+        try:
+            report_data = build_report_from_run_dir(run, dataset, output_dir)
+        except Exception:
+            report_data = {}
+
+        rel_after_path = output_dir / "reliability_after.npy"
+        if rel_after_path.exists():
+            rel_after = np.load(rel_after_path)
+            T_a = rel_after.shape[0]
+            end_a = min(start + limit, T_a)
+            for t in range(start, end_a):
+                rel_after_matrix.append([_safe_float(rel_after[t, lm]) for lm in range(rel_after.shape[1])])
+
     return QualitySummary(
         mean_reliability=float(summary.get("mean_reliability", 0)),
+        mean_reliability_after=_safe_float(report_data.get("reliability_after")),
         coverage_before=summary.get("valid_before", 0) / max(summary.get("total_points", 1), 1),
         coverage_after=summary.get("valid_after", 0) / max(summary.get("total_points", 1), 1),
         action_counts=summary.get("action_counts", {}),
         anomaly_counts=summary.get("anomaly_counts", {}),
         frame_ids=frame_ids,
         reliability_matrix=rel_matrix,
+        reliability_after_matrix=rel_after_matrix,
+        noise_jitter_before=_safe_float(report_data.get("noise_jitter_before")),
+        noise_jitter_after=_safe_float(report_data.get("noise_jitter_after")),
+        noise_jitter_reduction_pct=_safe_float(report_data.get("noise_jitter_reduction_pct")),
+        anatomical_consistency_before=_safe_float(report_data.get("anatomical_consistency_before")),
+        anatomical_consistency_after=_safe_float(report_data.get("anatomical_consistency_after")),
+        motion_preservation=_safe_float(report_data.get("motion_preservation")),
     )
 
 
@@ -581,21 +842,42 @@ def api_get_repairs(
 
         repairs = []
         for r in page_items:
+            xr = _safe_float(r.get("x_raw"))
+            yr = _safe_float(r.get("y_raw"))
+            zr = _safe_float(r.get("z_raw"))
+            xc = _safe_float(r.get("x_clean"))
+            yc = _safe_float(r.get("y_clean"))
+            zc = _safe_float(r.get("z_clean"))
+            meth = str(r.get("selected") or "abstain")
+            rej = r.get("rejection_reason")
+            if (
+                xr is not None
+                and yr is not None
+                and xc is not None
+                and yc is not None
+                and abs(xc - xr) < 1e-8
+                and abs(yc - yr) < 1e-8
+                and (zr is None or zc is None or abs(zc - zr) < 1e-8)
+                and meth != "abstain"
+            ):
+                meth = "abstain"
+                rej = rej or "post_validation: reverted to raw observation"
+
             repairs.append(
                 RepairRecord(
                     frame_id=int(r.get("frame_id", 0)),
                     landmark_id=int(r.get("landmark_id", 0)),
-                    method=str(r.get("selected") or "abstain"),
+                    method=meth,
                     residual=_safe_float(r.get("residual")),
                     uncertainty=_safe_float(r.get("uncertainty")),
                     reason_codes=list(r.get("reason_codes", [])),
-                    rejection_reason=r.get("rejection_reason"),
-                    x_raw=_safe_float(r.get("x_raw")),
-                    y_raw=_safe_float(r.get("y_raw")),
-                    z_raw=_safe_float(r.get("z_raw")),
-                    x_clean=_safe_float(r.get("x_clean")),
-                    y_clean=_safe_float(r.get("y_clean")),
-                    z_clean=_safe_float(r.get("z_clean")),
+                    rejection_reason=rej,
+                    x_raw=xr,
+                    y_raw=yr,
+                    z_raw=zr,
+                    x_clean=xc,
+                    y_clean=yc,
+                    z_clean=zc,
                 )
             )
 

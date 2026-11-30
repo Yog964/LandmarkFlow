@@ -55,6 +55,9 @@ class DatasetResponse(BaseModel):
     num_landmarks: int
     fps: Optional[float]
     created_at: datetime
+    latest_run_id: Optional[str] = None
+    latest_run_status: Optional[str] = None
+    runs_count: int = 0
 
     model_config = {"from_attributes": True}
 
@@ -111,12 +114,20 @@ class RunListResponse(BaseModel):
 
 class QualitySummary(BaseModel):
     mean_reliability: float
+    mean_reliability_after: Optional[float] = None
     coverage_before: float
     coverage_after: float
     action_counts: dict[str, int]
     anomaly_counts: dict[str, int]
     frame_ids: list[int] = Field(default_factory=list)
     reliability_matrix: list[list[Optional[float]]] = Field(default_factory=list)
+    reliability_after_matrix: list[list[Optional[float]]] = Field(default_factory=list)
+    noise_jitter_before: Optional[float] = None
+    noise_jitter_after: Optional[float] = None
+    noise_jitter_reduction_pct: Optional[float] = None
+    anatomical_consistency_before: Optional[float] = None
+    anatomical_consistency_after: Optional[float] = None
+    motion_preservation: Optional[float] = None
 
 
 class RepairRecord(BaseModel):
@@ -229,3 +240,82 @@ class HealthResponse(BaseModel):
     status: str = "healthy"
     version: str = "0.1.0"
     database: str = "connected"
+
+
+# --- Processing Report & Side-by-Side Comparison ---
+class ProcessingReport(BaseModel):
+    run_id: str
+    dataset_id: str
+    raw_hash: str = ""
+    total_frames: int
+    num_landmarks: int
+    total_points: int
+    missing_detected: int
+    unreliable_detected: int
+    noise_outliers_detected: int
+    retained_count: int
+    filtered_count: int
+    repaired_count: int
+    flagged_count: int
+    unresolved_count: int
+    valid_before: int
+    valid_after: int
+    coverage_before: float
+    coverage_after: float
+    reliability_before: Optional[float] = None
+    reliability_after: Optional[float] = None
+    noise_jitter_before: Optional[float] = None
+    noise_jitter_after: Optional[float] = None
+    noise_jitter_reduction_pct: Optional[float] = None
+    motion_preservation: Optional[float] = None
+    anatomical_consistency_before: Optional[float] = None
+    anatomical_consistency_after: Optional[float] = None
+    features_count: int
+    feature_names: list[str] = Field(default_factory=list)
+    processing_time_s: float
+    throughput_fps: Optional[float] = None
+    throughput_points_per_s: Optional[float] = None
+    action_counts: dict[str, int] = Field(default_factory=dict)
+    anomaly_counts: dict[str, int] = Field(default_factory=dict)
+    timing: dict[str, float] = Field(default_factory=dict)
+
+
+class CompareLandmark(BaseModel):
+    landmark_id: int
+    name: str
+    x_raw: Optional[float] = None
+    y_raw: Optional[float] = None
+    z_raw: Optional[float] = None
+    valid_raw: bool
+    visibility: Optional[float] = None
+    x_clean: Optional[float] = None
+    y_clean: Optional[float] = None
+    z_clean: Optional[float] = None
+    valid_clean: bool
+    dx: Optional[float] = None
+    dy: Optional[float] = None
+    dz: Optional[float] = None
+    delta_magnitude: Optional[float] = None
+    reliability_before: Optional[float] = None
+    reliability_after: Optional[float] = None
+    action: str = "retain"
+    method: str = "none"
+    is_imputed: bool = False
+    is_modified: bool = False
+    status_category: str = "retained"  # retained | filtered | reconstructed | unreliable | unresolved | missing
+    reason_codes: list[str] = Field(default_factory=list)
+    residual: Optional[float] = None
+    uncertainty: Optional[float] = None
+
+
+class CompareFrameData(BaseModel):
+    frame_id: int
+    timestamp_ms: float
+    landmarks: list[CompareLandmark]
+
+
+class CompareFrameListResponse(BaseModel):
+    frames: list[CompareFrameData]
+    total_frames: int
+    start: int
+    limit: int

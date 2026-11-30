@@ -222,6 +222,17 @@ class TestFullPipelineLifecycle:
         assert "x_clean" in first_repair
         assert first_repair["method"] != ""
 
+        # 9b. Compare frames must never flag zero-delta valid points as modified/reconstructed
+        resp = client.get(f"/api/v1/runs/{run_id}/compare-frames?start=0&limit=30")
+        assert resp.status_code == 200
+        comp = resp.json()
+        assert comp["total_frames"] == 30
+        for frame in comp["frames"]:
+            for lm in frame["landmarks"]:
+                if lm["valid_raw"] and lm["valid_clean"] and (lm["delta_magnitude"] or 0.0) <= 1e-6:
+                    assert lm["is_modified"] is False
+                    assert lm["status_category"] != "reconstructed"
+
         # 10. Get features
         resp = client.get(f"/api/v1/runs/{run_id}/features?feature_id=left_elbow_angle&limit=50")
         assert resp.status_code == 200

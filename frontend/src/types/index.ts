@@ -32,6 +32,9 @@ export interface Dataset {
   num_landmarks: number;
   fps: number | null;
   created_at: string;
+  latest_run_id?: string | null;
+  latest_run_status?: string | null;
+  runs_count?: number;
 }
 
 export interface DatasetListResponse {
@@ -91,12 +94,20 @@ export interface RunListResponse {
 
 export interface QualitySummary {
   mean_reliability: number;
+  mean_reliability_after?: number | null;
   coverage_before: number;
   coverage_after: number;
   action_counts: Record<string, number>;
   anomaly_counts: Record<string, number>;
   frame_ids: number[];
   reliability_matrix: (number | null)[][];
+  reliability_after_matrix?: (number | null)[][];
+  noise_jitter_before?: number | null;
+  noise_jitter_after?: number | null;
+  noise_jitter_reduction_pct?: number | null;
+  anatomical_consistency_before?: number | null;
+  anatomical_consistency_after?: number | null;
+  motion_preservation?: number | null;
 }
 
 export interface RepairRecord {
@@ -178,4 +189,82 @@ export interface ExportRecord {
 export interface ExportListResponse {
   exports: ExportRecord[];
   total: number;
+}
+
+export interface ProcessingReport {
+  run_id: string;
+  dataset_id: string;
+  raw_hash: string;
+  total_frames: number;
+  num_landmarks: number;
+  total_points: number;
+  missing_detected: number;
+  unreliable_detected: number;
+  noise_outliers_detected: number;
+  retained_count: number;
+  filtered_count: number;
+  repaired_count: number;
+  flagged_count: number;
+  unresolved_count: number;
+  valid_before: number;
+  valid_after: number;
+  coverage_before: number;
+  coverage_after: number;
+  reliability_before: number | null;
+  reliability_after: number | null;
+  noise_jitter_before: number | null;
+  noise_jitter_after: number | null;
+  noise_jitter_reduction_pct: number | null;
+  motion_preservation: number | null;
+  anatomical_consistency_before: number | null;
+  anatomical_consistency_after: number | null;
+  features_count: number;
+  feature_names: string[];
+  processing_time_s: number;
+  throughput_fps: number | null;
+  throughput_points_per_s: number | null;
+  action_counts: Record<string, number>;
+  anomaly_counts: Record<string, number>;
+  timing: Record<string, number>;
+}
+
+export interface CompareLandmark {
+  landmark_id: number;
+  name: string;
+  x_raw: number | null;
+  y_raw: number | null;
+  z_raw: number | null;
+  valid_raw: boolean;
+  visibility: number | null;
+  x_clean: number | null;
+  y_clean: number | null;
+  z_clean: number | null;
+  valid_clean: boolean;
+  dx: number | null;
+  dy: number | null;
+  dz: number | null;
+  delta_magnitude: number | null;
+  reliability_before: number | null;
+  reliability_after: number | null;
+  action: string;
+  method: string;
+  is_imputed: boolean;
+  is_modified: boolean;
+  status_category: 'retained' | 'filtered' | 'reconstructed' | 'unreliable' | 'unresolved' | 'missing';
+  reason_codes: string[];
+  residual: number | null;
+  uncertainty: number | null;
+}
+
+export interface CompareFrameData {
+  frame_id: number;
+  timestamp_ms: number;
+  landmarks: CompareLandmark[];
+}
+
+export interface CompareFrameListResponse {
+  frames: CompareFrameData[];
+  total_frames: number;
+  start: number;
+  limit: number;
 }

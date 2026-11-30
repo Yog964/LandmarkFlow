@@ -1,0 +1,10 @@
+method,label,latency_seq_s,latency_ms_per_frame,throughput_fps
+raw,Raw,0.000052,0.000869,1150111.537796
+linear_interpolation,Linear Interp,0.001289,0.021477,46561.982776
+fixed_ema,Fixed EMA,0.004061,0.067685,14774.256625
+one_euro,One Euro,0.036675,0.611253,1635.984361
+savitzky_golay,Savitzky-Golay,0.062580,1.043004,958.769204
+moving_average,Moving Avg,0.074838,1.247305,801.728316
+median,Median*,0.171398,2.856629,350.062964
+kalman,Kalman,0.216412,3.606869,277.248743
+alrr,LandmarkFlow ALRR,1.904728,31.745468,31.500559

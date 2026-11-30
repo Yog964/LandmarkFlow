@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as api from '../api/client';
 
@@ -36,7 +37,7 @@ export const useDatasets = (projectId: string) =>
   useQuery({ queryKey: ['datasets', projectId], queryFn: () => api.listDatasets(projectId), enabled: !!projectId });
 export const useDataset = (id: string) =>
   useQuery({ queryKey: ['dataset', id], queryFn: () => api.getDataset(id), enabled: !!id });
-export const useFrames = (datasetId: string, start = 0, limit = 100, space = 'image_normalized') =>
+export const useFrames = (datasetId: string, start = 0, limit = 5000, space = 'image_normalized') =>
   useQuery({
     queryKey: ['frames', datasetId, start, limit, space],
     queryFn: () => api.getFrames(datasetId, start, limit, space),
@@ -45,20 +46,47 @@ export const useFrames = (datasetId: string, start = 0, limit = 100, space = 'im
 export const useUploadDataset = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ projectId, file, onProgress }: { projectId: string; file: File; onProgress?: (p: number) => void }) =>
-      api.uploadDataset(projectId, file, onProgress),
+    mutationFn: ({
+      projectId,
+      file,
+      onProgress,
+      autoProcess = true,
+      configJson = '{}',
+    }: {
+      projectId: string;
+      file: File;
+      onProgress?: (p: number) => void;
+      autoProcess?: boolean;
+      configJson?: string;
+    }) => api.uploadDataset(projectId, file, onProgress, autoProcess, configJson),
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ['datasets', v.projectId] });
       qc.invalidateQueries({ queryKey: ['projects'] });
+      qc.invalidateQueries({ queryKey: ['runs'] });
     },
   });
 };
 
 // Runs
 export const useAllRuns = (limit = 50) =>
-  useQuery({ queryKey: ['runs', 'all', limit], queryFn: () => api.listAllRuns(limit) });
+  useQuery({
+    queryKey: ['runs', 'all', limit],
+    queryFn: () => api.listAllRuns(limit),
+    refetchInterval: (query) => {
+      const list = query.state.data?.runs;
+      return list?.some(r => r.status === 'queued' || r.status === 'running') ? 1000 : false;
+    },
+  });
 export const useDatasetRuns = (datasetId: string) =>
-  useQuery({ queryKey: ['runs', 'dataset', datasetId], queryFn: () => api.listDatasetRuns(datasetId), enabled: !!datasetId });
+  useQuery({
+    queryKey: ['runs', 'dataset', datasetId],
+    queryFn: () => api.listDatasetRuns(datasetId),
+    enabled: !!datasetId,
+    refetchInterval: (query) => {
+      const list = query.state.data?.runs;
+      return list?.some(r => r.status === 'queued' || r.status === 'running') ? 1000 : false;
+    },
+  });
 export const useCreateRun = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -70,17 +98,34 @@ export const useCreateRun = () => {
     },
   });
 };
-export const useRun = (id: string) =>
-  useQuery({
+export const useRun = (id: string) => {
+  const qc = useQueryClient();
+  const prevStatusRef = useRef<string | undefined>(undefined);
+  const query = useQuery({
     queryKey: ['run', id],
     queryFn: () => api.getRun(id),
     enabled: !!id,
-    refetchInterval: (query) => {
-      const s = query.state.data?.status;
+    refetchInterval: (q) => {
+      const s = q.state.data?.status;
       return s === 'queued' || s === 'running' ? 500 : false;
     },
   });
-export const useRunFrames = (runId: string, start = 0, limit = 100) =>
+  useEffect(() => {
+    const s = query.data?.status;
+    if (
+      prevStatusRef.current &&
+      prevStatusRef.current !== s &&
+      (s === 'succeeded' || s === 'failed' || s === 'cancelled')
+    ) {
+      qc.invalidateQueries({ queryKey: ['runs'] });
+      qc.invalidateQueries({ queryKey: ['datasets'] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+    }
+    prevStatusRef.current = s;
+  }, [query.data?.status, qc]);
+  return query;
+};
+export const useRunFrames = (runId: string, start = 0, limit = 5000) =>
   useQuery({
     queryKey: ['run-frames', runId, start, limit],
     queryFn: () => api.getRunFrames(runId, start, limit),
@@ -88,12 +133,24 @@ export const useRunFrames = (runId: string, start = 0, limit = 100) =>
   });
 export const useQuality = (runId: string) =>
   useQuery({ queryKey: ['quality', runId], queryFn: () => api.getQuality(runId), enabled: !!runId });
-export const useRepairs = (runId: string, page = 1) =>
-  useQuery({ queryKey: ['repairs', runId, page], queryFn: () => api.getRepairs(runId, page), enabled: !!runId });
+export const useRepairs = (runId: string, page = 1, pageSize = 50) =>
+  useQuery({ queryKey: ['repairs', runId, page, pageSize], queryFn: () => api.getRepairs(runId, page, pageSize), enabled: !!runId });
 export const useFeatures = (runId: string, featureId?: string) =>
   useQuery({
     queryKey: ['features', runId, featureId],
     queryFn: () => api.getFeatures(runId, featureId),
+    enabled: !!runId,
+  });
+export const useRunReport = (runId: string) =>
+  useQuery({
+    queryKey: ['run-report', runId],
+    queryFn: () => api.getRunReport(runId),
+    enabled: !!runId,
+  });
+export const useCompareFrames = (runId: string, start = 0, limit = 5000) =>
+  useQuery({
+    queryKey: ['compare-frames', runId, start, limit],
+    queryFn: () => api.getCompareFrames(runId, start, limit),
     enabled: !!runId,
   });
 

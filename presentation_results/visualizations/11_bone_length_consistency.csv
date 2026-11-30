@@ -1,0 +1,10 @@
+method,label,controlled_limb_dev,real_video_world_limb_dev_m,real_video_img_limb_dev
+raw,Raw,0.005442,0.019656,0.033745
+moving_average,Moving Avg,0.003262,0.018299,0.030500
+fixed_ema,Fixed EMA,0.003266,0.018743,0.029635
+median,Median*,0.003143,0.018983,0.032633
+savitzky_golay,Savitzky-Golay,0.003858,0.018736,0.032437
+one_euro,One Euro,0.003219,0.018649,0.030622
+kalman,Kalman,0.004636,0.019410,0.033848
+linear_interpolation,Linear Interp,0.005339,0.019656,0.033745
+alrr,LandmarkFlow ALRR,0.003940,0.018378,0.032389

@@ -4,6 +4,7 @@ import type {
   Dataset, DatasetListResponse, FrameListResponse,
   Run, RunListResponse, QualitySummary, RepairListResponse, FeatureListResponse,
   Job, Benchmark, BenchmarkListResponse, ExportRecord, ExportListResponse,
+  ProcessingReport, CompareFrameListResponse,
 } from '../types';
 
 const api = axios.create({ baseURL: '/api/v1' });
@@ -30,9 +31,17 @@ export const updateProject = (id: string, data: { name?: string; description?: s
 export const deleteProject = (id: string) => api.delete(`/projects/${id}`);
 
 // Datasets
-export const uploadDataset = (projectId: string, file: File, onProgress?: (pct: number) => void) => {
+export const uploadDataset = (
+  projectId: string,
+  file: File,
+  onProgress?: (pct: number) => void,
+  autoProcess = true,
+  configJson = '{}',
+) => {
   const form = new FormData();
   form.append('file', file);
+  form.append('auto_process', String(autoProcess));
+  form.append('config_json', configJson);
   return api.post<Dataset>(`/projects/${projectId}/datasets`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     onUploadProgress: (e) => {
@@ -63,6 +72,37 @@ export const getRepairs = (runId: string, page = 1, pageSize = 50) =>
   api.get<RepairListResponse>(`/runs/${runId}/repairs`, { params: { page, page_size: pageSize } }).then(r => r.data);
 export const getFeatures = (runId: string, featureId?: string, start = 0, limit = 500) =>
   api.get<FeatureListResponse>(`/runs/${runId}/features`, { params: { feature_id: featureId, start, limit } }).then(r => r.data);
+export const getRunReport = (runId: string) =>
+  api.get<ProcessingReport>(`/runs/${runId}/report`).then(r => r.data);
+export const getCompareFrames = (runId: string, start = 0, limit = 100) =>
+  api.get<CompareFrameListResponse>(`/runs/${runId}/compare-frames`, { params: { start, limit } }).then(r => r.data);
+
+function triggerBlobDownload(data: BlobPart, headers: Record<string, unknown>, fallbackName: string) {
+  const url = window.URL.createObjectURL(new Blob([data]));
+  const a = document.createElement('a');
+  a.href = url;
+  const disp = typeof headers['content-disposition'] === 'string' ? headers['content-disposition'] : '';
+  a.download = disp ? disp.split('filename=')[1]?.replace(/"/g, '') || fallbackName : fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export const downloadRawCsv = (datasetId: string) =>
+  api.get(`/datasets/${datasetId}/raw-csv`, { responseType: 'blob' }).then(r => {
+    triggerBlobDownload(r.data, r.headers as Record<string, unknown>, 'raw_landmarks.csv');
+  });
+
+export const downloadProcessedCsv = (runId: string) =>
+  api.get(`/runs/${runId}/processed-csv`, { responseType: 'blob' }).then(r => {
+    triggerBlobDownload(r.data, r.headers as Record<string, unknown>, 'processed_landmarks.csv');
+  });
+
+export const downloadFeaturesCsv = (runId: string) =>
+  api.get(`/runs/${runId}/features-csv`, { responseType: 'blob' }).then(r => {
+    triggerBlobDownload(r.data, r.headers as Record<string, unknown>, 'derived_features.csv');
+  });
 
 // Benchmarks
 export const createBenchmark = (

@@ -1,0 +1,6 @@
+variant,label,mae_overall_mean,masked_mae_mean,rmse_overall_mean,limb_deviation_mean,velocity_rmse_mean,recovery_coverage_mean,delta_mae_vs_full,delta_masked_mae_vs_full,delta_limb_dev_vs_full
+alrr,LandmarkFlow ALRR,0.002270,0.005401,0.003551,0.003940,0.191758,0.878265,0.000000,0.000000,0.000000
+alrr_no_geometry,ALRR w/o Geometry,0.002271,0.005446,0.003541,0.004390,0.193788,0.878225,0.000001,0.000045,0.000449
+alrr_no_adaptive_filter,ALRR w/o Adaptive Filter,0.002222,0.004596,0.003434,0.003705,0.168263,0.878292,-0.000049,-0.000805,-0.000235
+alrr_no_prediction,ALRR w/o Prediction,0.002361,0.008329,0.004014,0.003952,0.232991,0.878264,0.000090,0.002928,0.000012
+alrr_no_reliability_gating,ALRR w/o Reliability Gating,0.002575,0.012001,0.004617,0.005312,0.287352,0.876671,0.000305,0.006600,0.001372

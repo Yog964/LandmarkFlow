@@ -262,46 +262,52 @@ def create_mixed_corruption(
     CorruptionResult
     """
     corrupted = coords.copy()
-    combined_mask = np.zeros_like(validity, dtype=bool)
+    discrete_mask = np.zeros_like(validity, dtype=bool)
+    noise_mask = np.zeros_like(validity, dtype=bool)
     info: dict[str, Any] = {"seed": seed, "types_applied": []}
 
+    # Apply additive Gaussian noise first across valid coordinates without
+    # blocking subsequent discrete corruptions (masking, spikes, gaps, frame loss).
     if "gaussian_noise" in config:
-        c, m = add_gaussian_noise(corrupted, validity & ~combined_mask,
-                                   config["gaussian_noise"], seed)
+        c, m = add_gaussian_noise(corrupted, validity, config["gaussian_noise"], seed)
         corrupted = c
-        combined_mask |= m
+        noise_mask |= m
         info["types_applied"].append("gaussian_noise")
 
     if "random_masking" in config:
-        c, m = add_random_masking(corrupted, validity & ~combined_mask,
+        c, m = add_random_masking(corrupted, validity & ~discrete_mask,
                                    config["random_masking"], seed + 1)
         corrupted = c
-        combined_mask |= m
+        discrete_mask |= m
         info["types_applied"].append("random_masking")
 
     if "spikes" in config:
         spike_cfg = config["spikes"]
         mag = spike_cfg.get("magnitude", 0.3)
         rate = spike_cfg.get("rate", 0.03)
-        c, m = add_spikes(corrupted, validity & ~combined_mask,
+        c, m = add_spikes(corrupted, validity & ~discrete_mask,
                           mag, rate, seed + 2)
         corrupted = c
-        combined_mask |= m
+        discrete_mask |= m
         info["types_applied"].append("spikes")
 
     if "contiguous_gaps" in config:
-        c, m = add_contiguous_gaps(corrupted, validity & ~combined_mask,
+        c, m = add_contiguous_gaps(corrupted, validity & ~discrete_mask,
                                     config["contiguous_gaps"], timestamps, seed + 3)
         corrupted = c
-        combined_mask |= m
+        discrete_mask |= m
         info["types_applied"].append("contiguous_gaps")
 
     if "full_frame_loss" in config:
-        c, m = add_full_frame_loss(corrupted, validity & ~combined_mask,
+        c, m = add_full_frame_loss(corrupted, validity & ~discrete_mask,
                                     config["full_frame_loss"], seed + 4)
         corrupted = c
-        combined_mask |= m
+        discrete_mask |= m
         info["types_applied"].append("full_frame_loss")
+
+    combined_mask = noise_mask | discrete_mask
+    info["missing_mask"] = np.any(~np.isfinite(corrupted), axis=2) & validity
+    info["discrete_mask"] = discrete_mask
 
     return CorruptionResult(
         corrupted_coords=corrupted,

@@ -138,6 +138,21 @@ class PipelineResult:
     # Config used
     config: PipelineConfig
 
+    @property
+    def effective_is_imputed(self) -> NDArray:
+        """Imputed mask excluding repairs reverted or flagged by post-validation."""
+        return self.reconstruction.is_imputed & _action_mask(self.post_validation.validated_actions, Action.REPAIR)
+
+
+def _action_mask(actions: NDArray, target: Action) -> NDArray[np.bool_]:
+    """Safely build boolean mask matching Action enum values in object arrays."""
+    target_val = target.value
+    flat = [
+        (a.value if hasattr(a, "value") else str(a).split(".")[-1]) == target_val
+        for a in actions.ravel()
+    ]
+    return np.array(flat, dtype=bool).reshape(actions.shape)
+
 
 def compute_raw_hash(data: dict[str, Any]) -> str:
     """Compute SHA-256 hash of raw coordinates for immutability verification."""
@@ -261,6 +276,7 @@ def run_pipeline(
     # Build enhanced validity
     enhanced_coords = post_val.validated_coords
     enhanced_validity = np.all(np.isfinite(enhanced_coords), axis=2)
+    effective_imputed = reconstruction.is_imputed & _action_mask(post_val.validated_actions, Action.REPAIR)
 
     # 7. Feature generation
     t0 = time.perf_counter()
@@ -276,7 +292,7 @@ def run_pipeline(
         data["timestamps"],
         enhanced_validity,
         enhanced_quality.reliability,
-        reconstruction.is_imputed,
+        effective_imputed,
         sequence_id=data.get("sequence_id", ""),
         frame_ids=data.get("frame_ids"),
         coordinate_space=data.get("coordinate_space", "image_normalized"),
